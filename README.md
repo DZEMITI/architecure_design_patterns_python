@@ -18,21 +18,23 @@ Together, this is a small activity log that connects what you did with what you 
 
 ## Current architecture
 
-This is the as-is picture. Update it when a refactor moves a responsibility out of `app.py`.
+The request decorator handles timing and counting. Route handlers keep their original application responsibilities.
 
 ```mermaid
 flowchart LR
     client["HTTP client"]
 
+    decorator["decorators/request_log.py<br/>request_log decorator"]
+    counter["singleton/requests.py<br/>Requests singleton<br/>count · last_path · last_seconds"]
+
     subgraph app["Flask app — app.py (single module)"]
         direction TB
-        routes["9 route handlers<br/>GET/POST activities · POST log · POST undo<br/>GET notices · GET calories · POST user<br/>GET stats · GET targets"]
+        routes["Other route handlers<br/>GET/POST activities · POST log · POST undo<br/>GET notices · GET calories · POST user<br/>GET targets"]
+        stats["GET /stats"]
         logFlow["POST /log<br/>validate → calculate calories<br/>update weekly total and notices"]
         targetFlow["GET /targets<br/>read profile and recent logs<br/>choose activity band → map API value"]
-        requestState["Shared REQUESTS state<br/>count · last_path · last_seconds"]
         routes --> logFlow
         routes --> targetFlow
-        routes -. "each route updates" .-> requestState
     end
 
     subgraph files["Local JSON files (data/)"]
@@ -42,7 +44,11 @@ flowchart LR
         user[(user.json)]
     end
 
-    client --> routes
+    client --> decorator
+    decorator -->|"calls wrapped handler"| routes
+    decorator -->|"calls wrapped handler"| stats
+    decorator -->|"updates count, path and duration"| counter
+    stats -->|"reads same instance"| counter
     routes -->|"GET/POST activities"| activities
     logFlow -->|"read catalog"| activities
     logFlow -->|"read/write"| logs
@@ -54,7 +60,6 @@ flowchart LR
     targetFlow -->|"read"| user
     targetFlow -->|"read"| logs
     targetFlow -->|"read"| activities
-    routes -->|"GET stats"| requestState
     targetFlow -->|"HTTPS request"| macros["Macros API<br/>calorieapiadmin.com"]
 ```
 
