@@ -1,6 +1,6 @@
 # architecure_design_patterns_python
 
-A small calorie app for the architecture and design-patterns labs. One Python file stores activities, workout logs, and a user profile in local JSON files, then asks a public macros service for daily diet targets.
+A small calorie app for the architecture and design-patterns labs. It stores activities, workout logs, and a user profile in local JSON files, then asks a public macros service for daily diet targets.
 
 ## What you can achieve
 
@@ -18,7 +18,7 @@ Together, this is a small activity log that connects what you did with what you 
 
 ## Current architecture
 
-The request decorator handles timing and counting. Route handlers keep their original application responsibilities.
+The request decorator handles timing and counting. Route handlers use factories and, for calories, a builder to construct their results.
 
 ```mermaid
 flowchart LR
@@ -27,15 +27,28 @@ flowchart LR
     decorator["decorators/request_log.py<br/>request_log decorator"]
     counter["singleton/requests.py<br/>Requests singleton<br/>count · last_path · last_seconds"]
 
-    subgraph app["Flask app — app.py (single module)"]
+    subgraph app["Flask routes — app.py"]
         direction TB
         routes["Other route handlers<br/>GET/POST activities · POST log · POST undo<br/>GET notices · GET calories · POST user<br/>GET targets"]
         stats["GET /stats"]
         logFlow["POST /log<br/>validate → calculate calories<br/>update weekly total and notices"]
         targetFlow["GET /targets<br/>read profile and recent logs<br/>choose activity band → map API value"]
+        caloriesFlow["GET /calories<br/>filter logs and calculate totals"]
         routes --> logFlow
         routes --> targetFlow
+        routes --> caloriesFlow
     end
+    factories["factories/records.py<br/>Factory Methods"]
+    builder["builders/calories_response.py<br/>CaloriesResponseBuilder"]
+    dataModels["models/data.py<br/>request · response · record models"]
+    routes --> factories
+    logFlow --> factories
+    targetFlow --> factories
+    caloriesFlow --> factories
+    stats --> factories
+    caloriesFlow --> builder
+    factories --> dataModels
+    builder --> dataModels
 
     subgraph files["Local JSON files (data/)"]
         activities[(activities.json)]
@@ -61,9 +74,13 @@ flowchart LR
     targetFlow -->|"read"| logs
     targetFlow -->|"read"| activities
     targetFlow -->|"HTTPS request"| macros["Macros API<br/>calorieapiadmin.com"]
+    targetFlow --> constants["models/const.py<br/>LIFESTYLE_ACTIVITY · ACTIVITY_FOR_API"]
+    dataModels --> enums["models/enums.py<br/>string enums"]
 ```
 
-The route handlers and their helper functions all live in `app.py`. In particular,
+Handlers may validate input, choose a factory, and choose the order of builder steps. They do not fill dataclass fields themselves. The calories builder may store the response window, totals, and log list; it does not decide which logs belong in the window.
+
+The route handlers live in `app.py`. In particular,
 `POST /log` updates the log and notices files, while `GET /targets` derives a
 weekly-equivalent activity level from the profile, logs, and activity catalog before
 requesting daily macro targets from the external service.
@@ -74,7 +91,7 @@ Ten activities in `data/activities.json` each have calories burned per 60 minute
 
 `data/user.json` holds one profile: age, gender, weight, height, and a goal of `lose`, `maintain`, or `gain`. Saving again replaces that profile.
 
-`GET /targets` sums the calories burned in the requested period and scales that total to a week (a day is multiplied by 7, a month by 7/30). It compares the weekly total with `LIFESTYLE_ACTIVITY` in `app.py` and picks the highest lifestyle whose minimum the user has reached. That level is sent to the public macros calculator, which returns daily calories, protein, carbohydrates, and fat.
+`GET /targets` sums the calories burned in the requested period and scales that total to a week (a day is multiplied by 7, a month by 7/30). It compares the weekly total with `LIFESTYLE_ACTIVITY` in `models/const.py` and picks the highest lifestyle whose minimum the user has reached. That level is sent to the public macros calculator, which returns daily calories, protein, carbohydrates, and fat.
 
 | Lifestyle in this app | Value sent to the calculator |
 |---|---|
@@ -296,7 +313,7 @@ curl.exe http://127.0.0.1:5000/stats
 
 ## Test
 
-The end-to-end test calls every endpoint, including invalid input, calorie windows, notices, undo, and diet targets from the live macros service. It restores the sample JSON files afterward.
+The end-to-end test calls every endpoint, including invalid input, calorie windows, notices, undo, and diet targets. The macros-service response is mocked. It restores the sample JSON files afterward.
 
 ```bash
 source .venv/bin/activate
